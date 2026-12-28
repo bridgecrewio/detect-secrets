@@ -197,12 +197,14 @@ class RegexBasedDetector(BasePlugin):
         opt_open_square_bracket = r'(?:\[|)'
         opt_close_square_bracket = r'(?:\]|)'
         opt_dash_underscore = r'(?:_|-|)'
-        opt_space = r'(?: *)'
-        assignment = r'(?:=|:|:=|=>| +|::)'
+        # Only one part here can match a given space. With optional spaces on both sides of an
+        # assignment that can itself be spaces, a long run of spaces with no secret after it
+        # takes cubic time.
+        assignment = r'(?: *(?:=|:|:=|=>|::) *| +)'
         return re.compile(
             r'{begin}{opt_open_square_bracket}{opt_quote}{prefix_regex}{opt_dash_underscore}'
-            '{secret_keyword_regex}{opt_quote}{opt_close_square_bracket}{opt_space}'
-            '{assignment}{opt_space}{opt_quote}{secret_regex}{opt_quote}'.format(
+            '{secret_keyword_regex}{opt_quote}{opt_close_square_bracket}'
+            '{assignment}{opt_quote}{secret_regex}{opt_quote}'.format(
                 begin=begin,
                 opt_open_square_bracket=opt_open_square_bracket,
                 opt_quote=opt_quote,
@@ -210,7 +212,6 @@ class RegexBasedDetector(BasePlugin):
                 opt_dash_underscore=opt_dash_underscore,
                 secret_keyword_regex=secret_keyword_regex,
                 opt_close_square_bracket=opt_close_square_bracket,
-                opt_space=opt_space,
                 assignment=assignment,
                 secret_regex=secret_regex,
             ), flags=re.IGNORECASE,
