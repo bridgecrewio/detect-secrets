@@ -1,3 +1,6 @@
+import itertools
+import re
+import time
 from typing import Generator
 
 import pytest
@@ -6,6 +9,7 @@ import requests
 from detect_secrets.constants import VerifiedResult
 from detect_secrets.core.plugins.util import get_mapping_from_secret_type_to_class
 from detect_secrets.plugins.base import BasePlugin
+from detect_secrets.plugins.base import RegexBasedDetector
 from detect_secrets.settings import get_settings
 from detect_secrets.util.code_snippet import CodeSnippet
 from detect_secrets.util.code_snippet import get_code_snippet
@@ -110,3 +114,48 @@ class TestAnalyzeLine():
         get_settings().disable_filters(
             'detect_secrets.filters.common.is_ignored_due_to_verification_policies',
         )
+
+
+class TestBuildAssignmentRegex:
+    # The assignment as it was first written: the same matches, in cubic time on a run of spaces.
+    ORIGINAL_ASSIGNMENT = r'(?: *)(?:=|:|:=|=>| +|::)(?: *)'
+    ASSIGNMENT = r'(?: *(?:=|:|:=|=>|::) *| +)'
+
+    @pytest.mark.parametrize(
+        'secret_regex',
+        [
+            r'([a-z0-9]{4})',
+            # These can also match a separator, a quote or a space, so they show which of
+            # several possible matches is picked.
+            r'(\S+)',
+            r'(.+)',
+            r'(.*)',
+            r'([^a-z]+)',
+        ],
+    )
+    def test_matches_are_the_same_as_the_original_pattern(self, secret_regex):
+        regex = RegexBasedDetector.build_assignment_regex('foo', 'key', secret_regex)
+        assert regex.pattern.count(self.ASSIGNMENT) == 1
+        original = re.compile(
+            regex.pattern.replace(self.ASSIGNMENT, self.ORIGINAL_ASSIGNMENT), regex.flags,
+        )
+
+        matched = 0
+        for size in range(6):
+            for between in map(''.join, itertools.product(' =:>"', repeat=size)):
+                for end in ('ab12', '"ab12"', ''):
+                    line = f'foo_key{between}{end}'
+                    expected = [(m.span(), m.groups()) for m in original.finditer(line)]
+                    assert [(m.span(), m.groups()) for m in regex.finditer(line)] == expected, line
+                    matched += bool(expected)
+        assert matched > 0
+
+    @pytest.mark.parametrize('separator', ['', ' =', ':', ' := '])
+    def test_long_run_of_spaces_is_fast(self, separator):
+        regex = RegexBasedDetector.build_assignment_regex('foo', 'key', r'([a-z0-9]{64})')
+        line = 'foo_key' + separator + ' ' * 1000 + '!'
+
+        start = time.perf_counter()
+        assert regex.findall(line) == []
+        # Takes well under a millisecond. The original pattern takes seconds without a separator.
+        assert time.perf_counter() - start < 1
